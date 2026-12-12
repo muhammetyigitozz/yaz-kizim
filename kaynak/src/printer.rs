@@ -454,7 +454,7 @@ impl Worker {
         }
         if job_running {
             let _ = self.notify.send(format!(
-                "⚠️ Ender 3 S1: USB bağlantısı koptu, baskı durdu. Isıtıcılar açık kalmış olabilir! ({})",
+                "⚠️ Yazıcı: USB bağlantısı koptu, baskı durdu. Isıtıcılar açık kalmış olabilir! ({})",
                 why
             ));
         }
@@ -534,7 +534,7 @@ impl Worker {
                 was || (any && line.contains("Done printing"))
             };
             if was {
-                let _ = self.notify.send("✅ Ender 3 S1: SD karttan baskı bitti.".into());
+                let _ = self.notify.send("✅ Yazıcı: SD karttan baskı bitti.".into());
             }
         }
 
@@ -544,7 +544,7 @@ impl Worker {
         }
         let low = line.to_lowercase();
         if low.contains("printer halted") || low.contains("kill() called") || low.contains("thermal runaway") {
-            let _ = self.notify.send(format!("🛑 Ender 3 S1 durdu: {}", line));
+            let _ = self.notify.send(format!("🛑 Yazıcı durdu: {}", line));
             self.abort_all("Yazıcı durdu");
             self.shared.lock().unwrap().halted = true;
             return;
@@ -552,7 +552,7 @@ impl Worker {
         if line.starts_with("start") && self.shared.lock().unwrap().connected {
             self.log("!! Yazıcı yeniden başladı.");
             if self.job.as_ref().map(|j| j.job.kind == JobKind::Print).unwrap_or(false) {
-                let _ = self.notify.send("⚠️ Ender 3 S1 yeniden başladı, baskı durdu.".into());
+                let _ = self.notify.send("⚠️ Yazıcı yeniden başladı, baskı durdu.".into());
             }
             self.abort_all("Yazıcı yeniden başladı");
             self.next_n = 1;
@@ -628,7 +628,7 @@ impl Worker {
                         self.log(format!("-- İş bitti: {}", j.job.name));
                         if j.job.kind == JobKind::Print {
                             let _ = self.notify.send(format!(
-                                "✅ Ender 3 S1: baskı bitti — {} ({})",
+                                "✅ Baskı bitti — {} ({})",
                                 j.job.name,
                                 fmt_dur(dur)
                             ));

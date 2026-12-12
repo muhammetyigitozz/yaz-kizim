@@ -121,7 +121,7 @@ pub fn turn_text(turns: f64) -> String {
     format!("{} tur (~{}°)", s, (turns.abs() * 360.0).round())
 }
 
-/// CR Touch'ın ulaşabileceği dikdörtgen (prob koordinatları)
+/// Probun ulaşabileceği dikdörtgen (prob koordinatları)
 pub fn probe_rect(cfg: &Config) -> Result<(f64, f64, f64, f64), String> {
     let m = cfg.margin;
     let b = cfg.bed_size;

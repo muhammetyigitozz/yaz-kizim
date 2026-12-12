@@ -1,12 +1,18 @@
 # Yaz Kızım
 
-Creality **Ender 3 S1** için Windows masaüstü programı. Yazıcıya USB-C kablosuyla bağlanır; baskı gönderir, tablayı seviyelemene yardım eder ve kalibrasyonları adım adım yaptırır.
+Marlin firmware kullanan 3D yazıcılar için Windows masaüstü programı. Yazıcıya USB kablosuyla bağlanır; baskı gönderir, tablayı seviyelemene yardım eder ve kalibrasyonları adım adım yaptırır.
 
-Rust ve [egui](https://github.com/emilk/egui) ile yazıldı. Stok Creality firmware'i (Marlin tabanlı) ile çalışacak şekilde tasarlandı.
+Rust ve [egui](https://github.com/emilk/egui) ile yazıldı.
+
+## Gereksinimler
+
+- Marlin tabanlı firmware ve USB seri bağlantı
+- Seviye asistanı ve mesh için BLTouch, CR Touch gibi bir tabla probu
+- Baskı alanı, prob ofsetleri ve seviye düğmelerinin konumları **Ayarlar** ve **Tabla** sekmelerinden yazıcına göre ayarlanır
 
 ## Neler yapabilir?
 
-- **Seviye asistanı:** CR Touch ile tablanın köşelerini ölçer ve her seviye düğmesi için "sık" ya da "gevşet", kaç tur çevrileceğini gösterir.
+- **Seviye asistanı:** Tabla probuyla tablanın köşelerini ölçer ve her seviye düğmesi için "sık" ya da "gevşet", kaç tur çevrileceğini gösterir.
 - **Mesh haritası:** Tablanın yükseklik haritasını renkli tablo ve döndürülebilir 3D görüntü olarak gösterir. Ölçümleri saklar, iki ölçümü karşılaştırabilirsin.
 - **Baskı:** G-code'u USB'den basar ya da SD karta yükleyip karttan bastırır. Karttan basarken kabloyu çekebilirsin.
 - **Canlı ayar:** Baskı sırasında ilk katman yüksekliğini (babystep), hızı ve akışı değiştirebilirsin.
@@ -33,8 +39,8 @@ Visual Studio gerekmez.
 
 ## Kullanım
 
-1. Yazıcıyı USB-C ile bilgisayara bağla.
-2. Creality Print açıksa kapat (ikisi aynı anda bağlanamaz).
+1. Yazıcıyı USB ile bilgisayara bağla.
+2. Yazıcıya bağlanan başka bir program (dilimleyici, Pronterface vb.) açıksa kapat; aynı porta iki program bağlanamaz.
 3. Programı aç, portu seç ve **Bağlan**'a bas.
 
 ## Telegram kurulumu

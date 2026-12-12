@@ -146,7 +146,7 @@ impl App {
             return;
         }
         if self.cfg.port.is_empty() || !self.ports.contains(&self.cfg.port) {
-            // CH340 (Ender 3 S1) varsa onu seç
+            // CH340 çipli USB-seri dönüştürücü varsa onu seç (çoğu Marlin kartında bu var)
             let ch340 = list.iter().find(|p| matches!(&p.port_type, serialport::SerialPortType::UsbPort(u) if u.vid == 0x1A86));
             if let Some(p) = ch340.or(list.first()) {
                 self.cfg.port = p.port_name.clone();
@@ -753,8 +753,8 @@ impl App {
                             }
                         });
                         ui.end_row();
-                        num(ui, "CR Touch X ofseti", &mut self.cfg.probe_ox, 0.1, -80.0..=80.0, " mm");
-                        num(ui, "CR Touch Y ofseti", &mut self.cfg.probe_oy, 0.1, -80.0..=80.0, " mm");
+                        num(ui, "Prob X ofseti", &mut self.cfg.probe_ox, 0.1, -80.0..=80.0, " mm");
+                        num(ui, "Prob Y ofseti", &mut self.cfg.probe_oy, 0.1, -80.0..=80.0, " mm");
                     });
                     ui.label(RichText::new("Ofsetler ölçüm başında M851'den otomatik okunur.").weak().small());
                 });
@@ -1284,7 +1284,7 @@ impl App {
         });
 
         section(ui, "Hakkında", |ui| {
-            ui.label("Yaz Kızım 0.1 — Ender 3 S1 (stok Marlin firmware) için yazıldı.");
+            ui.label("Yaz Kızım 0.1 — Marlin firmware kullanan 3D yazıcılar için.");
             ui.label(RichText::new(format!("Ayarlar ve mesh geçmişi şu klasörde: {}", crate::config::app_dir().display())).weak());
         });
     }

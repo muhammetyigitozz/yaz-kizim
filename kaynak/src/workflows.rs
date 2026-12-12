@@ -174,7 +174,7 @@ pub fn level_measure(c: &Ctx) -> Result<(), String> {
     w.status = if warn.is_empty() {
         "Ölçüm bitti. Düğmeleri gösterildiği gibi çevir, sonra yeniden ölç.".into()
     } else {
-        format!("Ölçüm bitti, ama dikkat: {}. Tabla ya da CR Touch oynuyor olabilir.", warn.join("; "))
+        format!("Ölçüm bitti, ama dikkat: {}. Tabla ya da prob oynuyor olabilir.", warn.join("; "))
     };
     Ok(())
 }
