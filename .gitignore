@@ -1,0 +1,8 @@
+# derleme çıktıları
+kaynak/target/
+*.exe
+
+# kişisel ayarlar (Telegram token'ı burada durur, yükleme!)
+ender_kontrol_ayar.json
+mesh_gecmisi.json
+timelapse/

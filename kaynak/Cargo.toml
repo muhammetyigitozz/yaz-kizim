@@ -1,0 +1,25 @@
+[package]
+name = "yaz-kizim"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = "0.4.46"
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "clipboard", "links", "x11", "wayland"] }
+egui_plot = "0.39.0"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "pollster", "common-controls-v6"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serialport = { version = "4.10.1", default-features = false }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+
+[[bin]]
+name = "yaz_kizim"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 4
