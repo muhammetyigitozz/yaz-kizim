@@ -182,7 +182,14 @@ impl App {
 
     fn toggle_connect(&mut self) {
         if let Some(p) = self.printer.take() {
-            if p.is_connected() {
+            // Isıtıcıları yalnızca yazıcının baskı yapmadığından eminsek kapat.
+            // SD karttan süren baskı (ekrandan başlatılmış olsa bile) etkilenmemeli.
+            let safe_to_cool = {
+                let s = self.shared.lock().unwrap();
+                let usb_job = s.job.as_ref().map(|j| j.state == JobState::Running).unwrap_or(false);
+                s.connected && s.sd_checked && !s.sd.printing && !usb_job
+            };
+            if safe_to_cool {
                 p.send("M104 S0");
                 p.send("M140 S0");
                 std::thread::sleep(Duration::from_millis(300));
@@ -190,7 +197,7 @@ impl App {
             p.cmd(Cmd::Disconnect);
             return;
         }
-        match Printer::connect(&self.cfg.port, self.cfg.baud, self.shared.clone(), self.notify_tx.clone()) {
+        match Printer::connect(&self.cfg.port, self.cfg.baud, self.cfg.dtr, self.shared.clone(), self.notify_tx.clone()) {
             Ok(p) => self.printer = Some(p),
             Err(e) => self.popup = Some(e),
         }
@@ -671,15 +678,13 @@ impl App {
         }
 
         if sd.printing {
-            section(ui, &format!("SD karttan baskı {}", sd.file), |ui| {
+            section(ui, &format!("SD karttan baskı {}", if sd.file.is_empty() { "" } else { &sd.file }), |ui| {
                 let frac = if sd.total > 0 { sd.done as f32 / sd.total as f32 } else { 0.0 };
                 ui.add(egui::ProgressBar::new(frac).show_percentage());
                 if let Some(st) = sd.started {
-                    let el = st.elapsed();
-                    let mut t = format!("geçen {}", fmt_dur(el));
-                    if frac > 0.02 {
-                        let rem = el.as_secs_f64() * (1.0 - frac as f64) / frac as f64;
-                        t += &format!("   •   kalan ~{}", fmt_dur(Duration::from_secs_f64(rem)));
+                    let mut t = format!("program {} önce fark etti", fmt_dur(st.elapsed()));
+                    if let Some(eta) = notify::sd_eta(&sd) {
+                        t += &format!("   •   kalan ~{}", fmt_dur(eta));
                     }
                     ui.label(t);
                 }
@@ -1186,6 +1191,10 @@ impl App {
         section(ui, "Bağlantı", |ui| {
             egui::Grid::new("conn").num_columns(2).show(ui, |ui| {
                 numu(ui, "Baud hızı", &mut self.cfg.baud, 9600..=1_000_000, "");
+                ui.label("DTR");
+                ui.checkbox(&mut self.cfg.dtr, "Bağlanırken DTR sinyali ver")
+                    .on_hover_text("Kapalı kalması önerilir. Bazı kartlar DTR ile yeniden başlar ve SD karttan süren baskı kesilir. Yalnızca kartın veri göndermiyorsa aç.");
+                ui.end_row();
                 num(ui, "Baskı alanı (kare)", &mut self.cfg.bed_size, 1.0, 100.0..=400.0, " mm");
             });
             let fw = self.shared.lock().unwrap().firmware.clone();

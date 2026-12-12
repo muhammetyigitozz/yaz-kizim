@@ -449,7 +449,7 @@ mod tests {
         let port = std::env::var("FAKE_PORT").unwrap();
         let shared: SharedRef = Arc::new(Mutex::new(Shared::default()));
         let (ntx, _nrx) = mpsc::channel();
-        let p = Printer::connect(&port, 115200, shared.clone(), ntx).unwrap();
+        let p = Printer::connect(&port, 115200, false, shared.clone(), ntx).unwrap();
         while !p.is_connected() {
             std::thread::sleep(Duration::from_millis(50));
         }

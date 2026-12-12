@@ -8,6 +8,9 @@ use std::path::PathBuf;
 pub struct Config {
     pub port: String,
     pub baud: u32,
+    /// Bağlanırken DTR sinyali ver. Arduino tabanlı kartları yeniden başlatır
+    /// (SD baskıyı keser); bazı yerleşik USB'li kartlar ise ister.
+    pub dtr: bool,
     pub bed_size: f64,
 
     // seviye asistanı
@@ -47,6 +50,7 @@ impl Default for Config {
         Config {
             port: String::new(),
             baud: 115200,
+            dtr: false,
             bed_size: 220.0,
             knob_xl: 25.0,
             knob_xr: 195.0,

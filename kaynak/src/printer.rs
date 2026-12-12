@@ -98,6 +98,8 @@ pub struct SdStatus {
     pub total: u64,
     pub file: String,
     pub started: Option<Instant>,
+    /// algılandığı andaki bayt (ekrandan başlatılan baskıda kalan süre buna göre hesaplanır)
+    pub started_at: u64,
 }
 
 pub struct Shared {
@@ -111,6 +113,8 @@ pub struct Shared {
     pub log: VecDeque<String>,
     pub job: Option<JobStatus>,
     pub sd: SdStatus,
+    /// SD kart durumu bu bağlantıda en az bir kez öğrenildi mi
+    pub sd_checked: bool,
     pub halted: bool,
 }
 
@@ -127,6 +131,7 @@ impl Default for Shared {
             log: VecDeque::new(),
             job: None,
             sd: SdStatus::default(),
+            sd_checked: false,
             halted: false,
         }
     }
@@ -154,11 +159,15 @@ impl Printer {
     pub fn connect(
         port: &str,
         baud: u32,
+        dtr: bool,
         shared: SharedRef,
         notify: mpsc::Sender<String>,
     ) -> Result<Printer, String> {
+        // DTR varsayılan olarak kapalı: bazı kartlar DTR ile yeniden başlar ve bu,
+        // yazıcıda SD karttan süren bir baskıyı keser.
         let sp = serialport::new(port, baud)
             .timeout(Duration::from_millis(20))
+            .dtr_on_open(dtr)
             .open()
             .map_err(|e| format!("{} açılamadı: {}", port, e))?;
         let (tx, rx) = mpsc::channel();
@@ -170,7 +179,7 @@ impl Printer {
         }
         let sh = shared.clone();
         std::thread::spawn(move || {
-            let mut w = Worker::new(sp, sh, rx, notify);
+            let mut w = Worker::new(sp, sh, rx, notify, dtr);
             w.run();
         });
         Ok(Printer { tx, shared })
@@ -265,6 +274,7 @@ struct Worker {
     last_poll: Instant,
     last_sdpoll: Instant,
     alive: bool,
+    dtr: bool,
 }
 
 impl Worker {
@@ -273,6 +283,7 @@ impl Worker {
         shared: SharedRef,
         rx: mpsc::Receiver<Cmd>,
         notify: mpsc::Sender<String>,
+        dtr: bool,
     ) -> Worker {
         Worker {
             port,
@@ -290,6 +301,7 @@ impl Worker {
             last_poll: Instant::now(),
             last_sdpoll: Instant::now(),
             alive: true,
+            dtr,
         }
     }
 
@@ -305,10 +317,11 @@ impl Worker {
     }
 
     fn run(&mut self) {
-        let _ = self.port.write_data_terminal_ready(true);
-        // Bağlanınca kart yeniden başlar; açılış mesajlarını bekle.
+        // DTR verildiyse kart yeniden başlayabilir: açılış mesajlarını bekle.
+        // Verilmediyse kart çalışmaya devam eder (SD baskı kesilmez); kısa bekleme yeter.
+        let wait = if self.dtr { 4500 } else { 1200 };
         let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(4500) && self.alive {
+        while start.elapsed() < Duration::from_millis(wait) && self.alive {
             self.read_lines(true);
         }
         if !self.alive {
@@ -417,7 +430,9 @@ impl Worker {
                 self.alive = false;
                 let mut s = self.shared.lock().unwrap();
                 s.connected = false;
-                s.log("-- Bağlantı kapatıldı.");
+                s.sd = SdStatus::default();
+                s.sd_checked = false;
+                s.log("-- Bağlantı kapatıldı. (Yazıcıya komut gönderilmedi; SD karttan baskı varsa devam eder.)");
             }
         }
     }
@@ -447,10 +462,19 @@ impl Worker {
         let job_running = self.job.as_ref().map(|j| j.job.kind == JobKind::Print).unwrap_or(false);
         self.abort_all(&why);
         self.alive = false;
-        {
+        let sd_printing = {
             let mut s = self.shared.lock().unwrap();
             s.connected = false;
             s.log(format!("!! Bağlantı koptu: {}", why));
+            let was = s.sd.printing;
+            s.sd = SdStatus::default();
+            s.sd_checked = false;
+            was
+        };
+        if sd_printing && !job_running {
+            let _ = self.notify.send(
+                "ℹ️ USB bağlantısı koptu. SD karttan baskı yazıcıda devam ediyor, ama program artık takip edemiyor.".into(),
+            );
         }
         if job_running {
             let _ = self.notify.send(format!(
@@ -492,7 +516,10 @@ impl Worker {
         let is_temp_only = (line.starts_with("T:") || line.starts_with(" T:")) && !line.starts_with("ok");
         let is_plain_ok = line == "ok";
         let is_busy = line.contains("busy:");
-        if !is_temp_only && !is_plain_ok && !is_busy {
+        // arka plandaki SD yoklamasının cevapları konsolu doldurmasın
+        let is_sd_poll = self.inflight.as_ref().map(|i| i.origin == Origin::Internal(Internal::SdPoll)).unwrap_or(false)
+            && (line.contains("SD printing byte") || line.contains("Not SD printing") || line.starts_with("Current file:"));
+        if !is_temp_only && !is_plain_ok && !is_busy && !is_sd_poll {
             self.log(format!("<< {}", line));
         }
 
@@ -516,21 +543,42 @@ impl Worker {
             _ => {}
         }
 
+        if line.contains("Not SD printing") || line.contains("SD printing byte") {
+            self.shared.lock().unwrap().sd_checked = true;
+        }
         if let Some((d, t)) = gcode::parse_sd_progress(&line) {
-            let mut s = self.shared.lock().unwrap();
-            if !s.sd.printing {
-                s.sd.started = Some(Instant::now());
+            let newly = {
+                let mut s = self.shared.lock().unwrap();
+                let newly = !s.sd.printing;
+                if newly {
+                    s.sd.started = Some(Instant::now());
+                    s.sd.started_at = d;
+                    s.log(format!("-- SD karttan baskı algılandı (%{:.1})", d as f64 * 100.0 / t.max(1) as f64));
+                }
+                s.sd.printing = true;
+                s.sd.done = d;
+                s.sd.total = t;
+                newly && s.sd.file.is_empty()
+            };
+            if newly {
+                // dosya adını öğren (Marlin: "Current file: NAME.GCO ...")
+                self.manual.push_back(("M27 C".into(), Origin::Internal(Internal::SdPoll)));
             }
-            s.sd.printing = true;
-            s.sd.done = d;
-            s.sd.total = t;
+        }
+        if let Some(rest) = line.strip_prefix("Current file:") {
+            let name = rest.trim().split_whitespace().next().unwrap_or("").to_string();
+            if !name.is_empty() {
+                self.shared.lock().unwrap().sd.file = name;
+            }
         }
         if line.contains("Not SD printing") || line.contains("Done printing file") {
             let was = {
                 let mut s = self.shared.lock().unwrap();
-                let was = s.sd.printing && s.sd.total > 0 && s.sd.done + 64 >= s.sd.total;
+                // son yoklama dosyanın %98'ini geçmişse bitmiş say (iptal edilen baskıda bildirim yok)
+                let was = s.sd.printing && s.sd.total > 0 && s.sd.done * 100 >= s.sd.total * 98;
                 let any = s.sd.printing;
                 s.sd.printing = false;
+                s.sd.file.clear();
                 was || (any && line.contains("Done printing"))
             };
             if was {
@@ -662,7 +710,11 @@ impl Worker {
                 self.manual.push_back(("M105".into(), Origin::Internal(Internal::Poll)));
             }
         }
-        if sd_printing && self.last_sdpoll.elapsed() > Duration::from_secs(5) {
+        // SD kart durumunu her zaman yokla: baskı yazıcının ekranından da başlatılmış
+        // olabilir. USB baskı sürerken yoklama yok (akış temiz kalsın).
+        let usb_printing = self.job.as_ref().map(|j| j.job.kind == JobKind::Print).unwrap_or(false);
+        let every = if sd_printing { 5 } else { 10 };
+        if !usb_printing && self.last_sdpoll.elapsed() > Duration::from_secs(every) {
             self.last_sdpoll = Instant::now();
             if !has_poll(&self.manual, Internal::SdPoll) {
                 self.manual.push_back(("M27".into(), Origin::Internal(Internal::SdPoll)));
@@ -742,7 +794,7 @@ mod tests {
         let port = std::env::var("FAKE_PORT").expect("FAKE_PORT");
         let shared: SharedRef = Arc::new(Mutex::new(Shared::default()));
         let (ntx, _nrx) = mpsc::channel();
-        let p = Printer::connect(&port, 115200, shared.clone(), ntx).unwrap();
+        let p = Printer::connect(&port, 115200, false, shared.clone(), ntx).unwrap();
         let t = Instant::now();
         while !p.is_connected() && t.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(50));
@@ -785,6 +837,36 @@ mod tests {
         }
         let resends = shared.lock().unwrap().log.iter().filter(|l| l.contains("yeniden gönderiliyor")).count();
         assert!(resends > 0, "test hiç resend üretmedi");
+        p.cmd(Cmd::Disconnect);
+    }
+
+    /// Ekrandan başlatılmış SD baskıyı algılama: FAKE_PORT=... cargo test sd_detect -- --ignored
+    #[test]
+    #[ignore]
+    fn sd_detect() {
+        let port = std::env::var("FAKE_PORT").expect("FAKE_PORT");
+        let shared: SharedRef = Arc::new(Mutex::new(Shared::default()));
+        let (ntx, nrx) = mpsc::channel();
+        let p = Printer::connect(&port, 115200, false, shared.clone(), ntx).unwrap();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(30) {
+            let s = shared.lock().unwrap();
+            if s.sd.printing && s.sd.file == "TEST.GCO" {
+                break;
+            }
+            drop(s);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        {
+            let s = shared.lock().unwrap();
+            assert!(s.sd.printing, "SD baskı algılanmadı");
+            assert_eq!(s.sd.file, "TEST.GCO");
+            assert!(!s.log.iter().any(|l| l.contains("SD printing byte")), "yoklama konsolu dolduruyor");
+        }
+        // sahte yazıcı baskıyı bitirince bildirim gelmeli
+        let msg = nrx.recv_timeout(Duration::from_secs(40)).expect("bitiş bildirimi gelmedi");
+        assert!(msg.contains("SD karttan baskı bitti"), "{}", msg);
+        assert!(!shared.lock().unwrap().sd.printing);
         p.cmd(Cmd::Disconnect);
     }
 

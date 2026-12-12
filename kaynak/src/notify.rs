@@ -98,6 +98,18 @@ pub fn spawn(cfg: Arc<Mutex<Config>>, log: Arc<Mutex<Vec<String>>>) -> mpsc::Sen
     tx
 }
 
+/// SD baskıda kalan süre: algılandığından beri işlenen bayta göre doğrusal tahmin.
+pub fn sd_eta(sd: &crate::printer::SdStatus) -> Option<Duration> {
+    let st = sd.started?;
+    let el = st.elapsed().as_secs_f64();
+    let done = sd.done.saturating_sub(sd.started_at) as f64;
+    if el < 60.0 || done <= 0.0 || sd.total == 0 {
+        return None;
+    }
+    let rate = done / el;
+    Some(Duration::from_secs_f64((sd.total.saturating_sub(sd.done)) as f64 / rate))
+}
+
 fn status_text(shared: &SharedRef) -> String {
     let s = shared.lock().unwrap();
     if !s.connected {
@@ -125,7 +137,11 @@ fn status_text(shared: &SharedRef) -> String {
         }
         _ if s.sd.printing => {
             let pct = if s.sd.total > 0 { s.sd.done as f64 * 100.0 / s.sd.total as f64 } else { 0.0 };
-            out += &format!("SD karttan baskı: {} — %{:.1}", s.sd.file, pct);
+            let name = if s.sd.file.is_empty() { "SD kart".to_string() } else { s.sd.file.clone() };
+            out += &format!("SD karttan baskı: {} — %{:.1}", name, pct);
+            if let Some(eta) = sd_eta(&s.sd) {
+                out += &format!(", kalan ~{}", fmt_dur(eta));
+            }
         }
         _ => out += "Şu an baskı yok.",
     }

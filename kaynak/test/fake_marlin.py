@@ -11,6 +11,7 @@ acc = open(sys.argv[2], "w")
 expected = 1
 buf = b""
 resends = 0
+sd = [0]
 
 def out(s):
     os.write(master, (s + "\n").encode())
@@ -46,6 +47,14 @@ def reply(cmd):
     elif cmd.startswith("M105"):
         os.write(master, b"ok T:200.0 /200.0 B:60.0 /60.0 @:0 B@:0\n")
         return False
+    elif cmd.startswith("M27 C"):
+        out("Current file: TEST.GCO TEST.gcode")
+    elif cmd.startswith("M27"):
+        sd[0] += 245
+        if sd[0] <= 980:
+            out(f"SD printing byte {sd[0]}/1000")
+        else:
+            out("Not SD printing")
     elif cmd.startswith("M28"):
         out("Writing to file: " + cmd.split()[1])
     elif cmd.startswith("M29"):
