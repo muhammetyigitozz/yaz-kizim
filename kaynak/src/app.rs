@@ -208,6 +208,10 @@ impl App {
             self.cmp_b = n - 1;
             self.cmp_a = n.saturating_sub(2);
         }
+        // biten işlem hata verdiyse pencere olarak göster (alt çubuk tek satır)
+        if let Some(e) = self.wf.lock().unwrap().error.take() {
+            self.popup = Some(e);
+        }
         if let Some((x, y, _)) = self.wf.lock().unwrap().probe_offset {
             self.cfg.probe_ox = x;
             self.cfg.probe_oy = y;

@@ -89,21 +89,70 @@ pub fn parse_g30(line: &str) -> Option<(f64, f64, f64)> {
 }
 
 /// M420 V / G29 çıktısındaki ızgarayı oku. Satır 0 = ön (Y küçük).
+/// Desteklenen biçimler: Marlin'in "0 +0.050 -0.010 ..." satırları (başta indeks),
+/// indekssiz boşluklu satırlar ve virgüllü (CSV) satırlar. İlk ardışık, eşit
+/// uzunluklu satır bloğu ızgara sayılır: Marlin ölçülen ızgaranın arkasından
+/// "Subdivided with CATMULL ROM" diye inceltilmiş (hesaplanmış) bir kopyasını da
+/// basar; o ölçüm değildir, alınmaz.
 pub fn parse_mesh(lines: &[String]) -> Option<Vec<Vec<f64>>> {
-    let mut rows: Vec<Vec<f64>> = Vec::new();
+    let mut best: Vec<Vec<f64>> = Vec::new();
+    let mut cur: Vec<Vec<f64>> = Vec::new();
+    let flush = |cur: &mut Vec<Vec<f64>>, best: &mut Vec<Vec<f64>>| {
+        if best.is_empty() && cur.len() >= 2 {
+            *best = cur.clone();
+        }
+        cur.clear();
+    };
     for l in lines {
-        let l = l.trim_start_matches("echo:").trim();
-        let parts: Vec<&str> = l.split_whitespace().collect();
-        if parts.len() < 3 || parts[0].parse::<u32>().is_err() { continue; }
-        // başlık satırı (0 1 2 3) ondalık içermez; veri satırı içerir
-        if !parts[1..].iter().any(|p| p.contains('.')) { continue; }
-        let vals: Result<Vec<f64>, _> = parts[1..].iter().map(|p| p.parse::<f64>()).collect();
-        if let Ok(v) = vals { rows.push(v); }
+        let l = l.trim();
+        let l = l.strip_prefix("echo:").unwrap_or(l).trim();
+        let l = l.strip_prefix("ok").unwrap_or(l).trim();
+        let toks: Vec<&str> = l
+            .split(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '|')
+            .filter(|t| !t.is_empty())
+            .collect();
+        let row = parse_row(&toks);
+        match row {
+            Some(r) => {
+                if !cur.is_empty() && cur[0].len() != r.len() {
+                    flush(&mut cur, &mut best);
+                }
+                cur.push(r);
+            }
+            None => flush(&mut cur, &mut best),
+        }
     }
-    if rows.len() < 2 { return None; }
-    let nx = rows[0].len();
-    if nx < 2 || rows.iter().any(|r| r.len() != nx) { return None; }
-    Some(rows)
+    flush(&mut cur, &mut best);
+    if best.len() < 2 || best[0].len() < 2 {
+        return None;
+    }
+    Some(best)
+}
+
+/// Bir satırı ızgara satırı olarak çöz: hepsi sayı olmalı, ondalıklı değer içermeli.
+fn parse_row(toks: &[&str]) -> Option<Vec<f64>> {
+    if toks.len() < 2 {
+        return None;
+    }
+    let is_int = |t: &str| t.parse::<u32>().is_ok() && !t.contains('.');
+    // baştaki satır indeksini at ("0 +0.050 ...")
+    let vals: &[&str] = if toks.len() >= 3 && is_int(toks[0]) && toks[1..].iter().all(|t| t.contains('.') || t.eq_ignore_ascii_case("nan")) {
+        &toks[1..]
+    } else {
+        toks
+    };
+    if !vals.iter().any(|t| t.contains('.')) {
+        return None; // başlık satırı (0 1 2 3) ya da metin
+    }
+    let mut out = Vec::with_capacity(vals.len());
+    for t in vals {
+        let v = if t.eq_ignore_ascii_case("nan") || *t == "=======" { f64::NAN } else { t.parse::<f64>().ok()? };
+        out.push(v);
+    }
+    if out.len() < 2 {
+        return None;
+    }
+    Some(out)
 }
 
 /// M503 / M92 çıktısından E adım değeri.
@@ -192,6 +241,49 @@ mod tests {
         assert_eq!(m.len(), 4);
         assert_eq!(m[0][0], 0.05);
         assert_eq!(m[3][3], -0.01);
+    }
+
+    /// Gerçek bir Ender 3 S1'in (stok firmware) M420 V çıktısı.
+    #[test]
+    fn mesh_with_subdivided_grid() {
+        let txt = "Bilinear Leveling Grid:
+      0      1      2      3
+ 0 -0.030 +0.050 +0.185 +0.235
+ 1 -0.098 +0.010 +0.062 +0.064
+ 2 +0.015 +0.051 +0.025 -0.055
+ 3 +0.185 +0.112 +0.020 -0.160
+Subdivided with CATMULL ROM Leveling Grid:
+        0        1        2        3
+ 0 -0.03000 -0.01488 -0.00064 +0.01404
+ 1 -0.04638 -0.02947 -0.01305 +0.00361
+ 2 -0.06564 -0.04659 -0.02764 -0.00863
+echo:Bed Leveling ON
+echo:Fade Height 10.00
+ok";
+        let l: Vec<String> = txt.lines().map(|s| s.to_string()).collect();
+        let m = parse_mesh(&l).unwrap();
+        assert_eq!((m.len(), m[0].len()), (4, 4));
+        assert_eq!(m[0][0], -0.03);
+        assert_eq!(m[0][3], 0.235);
+        assert_eq!(m[3][3], -0.16);
+    }
+
+    #[test]
+    fn mesh_variants() {
+        let csv: Vec<String> = ["echo:Bed Leveling ON", "0.050,0.010,-0.020", "0.030,0.000,-0.010", "0.020,0.010,0.000", "ok"]
+            .iter().map(|s| s.to_string()).collect();
+        let m = parse_mesh(&csv).unwrap();
+        assert_eq!((m.len(), m[0].len()), (3, 3));
+        let plain: Vec<String> = ["Mesh:", "  +0.10  -0.20  +0.30", "  +0.40  -0.50  +0.60", "X:0 Y:0 Z:5.00"]
+            .iter().map(|s| s.to_string()).collect();
+        let m = parse_mesh(&plain).unwrap();
+        assert_eq!(m[1][1], -0.5);
+        let echo: Vec<String> = ["echo:  0 +0.050 +0.010", "echo:  1 +0.030 +0.000", "ok"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(parse_mesh(&echo).unwrap()[1][0], 0.03);
+        let none: Vec<String> = ["echo:Bed Leveling OFF", "ok"].iter().map(|s| s.to_string()).collect();
+        assert!(parse_mesh(&none).is_none());
+        let temps: Vec<String> = ["T:200.0 /200.0 B:60.0 /60.0", "ok"].iter().map(|s| s.to_string()).collect();
+        assert!(parse_mesh(&temps).is_none());
     }
 
     #[test]

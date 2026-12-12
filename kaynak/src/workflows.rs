@@ -182,18 +182,39 @@ pub fn level_measure(c: &Ctx) -> Result<(), String> {
 // ------------------------------------------------------------- mesh
 
 pub fn mesh(c: &Ctx, fresh: bool) -> Result<(), String> {
+    let mut from_g29 = None;
     if fresh {
         heat_bed(c, c.cfg.level_bed_temp)?;
         c.status("Home alınıyor (G28)...");
         c.q(&["G28"], 600)?;
         c.status("Mesh ölçülüyor (G29), birkaç dakika sürer...");
-        c.q(&["G29"], 1800)?;
+        let r = c.q(&["G29"], 1800)?;
+        from_g29 = gcode::parse_mesh(&r);
         let _ = c.p.q1("M500", 20);
         let _ = c.q(&["M420 S1", "G1 Z30 F600"], 60);
     }
-    c.status("Mesh okunuyor (M420 V)...");
-    let r = c.p.q1("M420 V", 30)?;
-    let g = gcode::parse_mesh(&r).ok_or("Yazıcıda kayıtlı mesh bulunamadı ya da okunamadı. 'Yeni mesh ölç' ile dene.")?;
+    let g = match from_g29 {
+        Some(g) => g,
+        None => {
+            c.status("Mesh okunuyor (M420 V)...");
+            let mut r = c.p.q1("M420 V", 30)?;
+            let mut g = gcode::parse_mesh(&r);
+            if g.is_none() {
+                // bazı firmware'ler ızgarayı ancak açıkça istenen biçimde yazar
+                if let Ok(r2) = c.p.q1("M420 V1 T1", 30) {
+                    g = gcode::parse_mesh(&r2);
+                    r.extend(r2);
+                }
+            }
+            g.ok_or_else(|| {
+                let raw: Vec<&str> = r.iter().map(|s| s.as_str()).filter(|l| !l.starts_with("T:") && !l.contains("busy")).take(15).collect();
+                format!(
+                    "Mesh okunamadı. Yazıcının cevabı:\n{}\n\nBu metni geliştiriciye gönderirsen okuyucu bu biçime göre düzeltilebilir.",
+                    if raw.is_empty() { "(boş)".to_string() } else { raw.join("\n") }
+                )
+            })?
+        }
+    };
     let mut w = c.wf.lock().unwrap();
     w.status = format!("Mesh alındı ({}x{}).", g[0].len(), g.len());
     w.new_mesh = Some(g);
